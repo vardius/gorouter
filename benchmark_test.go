@@ -68,6 +68,63 @@ func BenchmarkRegexp(b *testing.B) {
 	}
 }
 
+// BenchmarkLongSegment serves three literal segments of n bytes each. The route's siblings differ from it
+// only in each segment's last byte, so nothing but a whole-segment comparison tells them apart.
+func BenchmarkLongSegment(b *testing.B) {
+	for _, n := range []int{32, 256} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			stem := strings.Repeat("s", n-1)
+			r := gorouter.New()
+			for _, last := range []string{"a", "b", "c"} {
+				r.GET(repeat(stem+last, 3), noop)
+			}
+			serveLoop(b, r, "GET", repeat(stem+"b", 3))
+		})
+	}
+}
+
+// BenchmarkLongParam captures two param values of n bytes each, as a token or an encoded ID would be.
+func BenchmarkLongParam(b *testing.B) {
+	for _, n := range []int{32, 256} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			r := gorouter.New()
+			r.GET("/files/{bucket}/{key}", noop)
+			serveLoop(b, r, "GET", "/files"+repeat(strings.Repeat("v", n), 2))
+		})
+	}
+}
+
+// BenchmarkWide serves the first, the middle and the last registered of n literal siblings once per op.
+// The siblings start with one of 26 letters, so several share a first byte.
+func BenchmarkWide(b *testing.B) {
+	for _, n := range []int{16, 256} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			r := gorouter.New()
+			paths := make([]string, n)
+			for i := range paths {
+				paths[i] = "/" + string(rune('a'+i%26)) + "-resource-" + strconv.Itoa(i) + "/items"
+				r.GET(paths[i], noop)
+			}
+			reqs := []*http.Request{
+				httptest.NewRequest("GET", paths[0], nil),
+				httptest.NewRequest("GET", paths[n/2], nil),
+				httptest.NewRequest("GET", paths[n-1], nil),
+			}
+
+			w := &discardWriter{header: http.Header{}}
+			req := new(http.Request)
+
+			b.ReportAllocs()
+			for b.Loop() {
+				for _, template := range reqs {
+					*req = *template
+					r.ServeHTTP(w, req)
+				}
+			}
+		})
+	}
+}
+
 func BenchmarkMiddleware(b *testing.B) {
 	r := gorouter.New()
 	r.Use("/", passThrough, passThrough, passThrough)

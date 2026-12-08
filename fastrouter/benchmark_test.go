@@ -68,6 +68,62 @@ func BenchmarkRegexp(b *testing.B) {
 	}
 }
 
+// BenchmarkLongSegment serves three literal segments of n bytes each. The route's siblings differ from it
+// only in each segment's last byte, so nothing but a whole-segment comparison tells them apart.
+func BenchmarkLongSegment(b *testing.B) {
+	for _, n := range []int{32, 256} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			stem := strings.Repeat("s", n-1)
+			r := fastrouter.New()
+			for _, last := range []string{"a", "b", "c"} {
+				r.GET(repeat(stem+last, 3), noop)
+			}
+			serveLoop(b, r, "GET", repeat(stem+"b", 3))
+		})
+	}
+}
+
+// BenchmarkLongParam captures two param values of n bytes each, as a token or an encoded ID would be.
+func BenchmarkLongParam(b *testing.B) {
+	for _, n := range []int{32, 256} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			r := fastrouter.New()
+			r.GET("/files/{bucket}/{key}", noop)
+			serveLoop(b, r, "GET", "/files"+repeat(strings.Repeat("v", n), 2))
+		})
+	}
+}
+
+// BenchmarkWide serves the first, the middle and the last registered of n literal siblings once per op.
+// The siblings start with one of 26 letters, so several share a first byte.
+func BenchmarkWide(b *testing.B) {
+	for _, n := range []int{16, 256} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			r := fastrouter.New()
+			paths := make([]string, n)
+			for i := range paths {
+				paths[i] = "/" + string(rune('a'+i%26)) + "-resource-" + strconv.Itoa(i) + "/items"
+				r.GET(paths[i], noop)
+			}
+			ctxs := make([]*fasthttp.RequestCtx, 0, 3)
+			for _, path := range []string{paths[0], paths[n/2], paths[n-1]} {
+				ctx := new(fasthttp.RequestCtx)
+				ctx.Request.Header.SetMethod("GET")
+				ctx.Request.SetRequestURI(path)
+				ctxs = append(ctxs, ctx)
+			}
+
+			b.ReportAllocs()
+			for b.Loop() {
+				for _, ctx := range ctxs {
+					r.HandleFastHTTP(ctx)
+					ctx.ResetUserValues()
+				}
+			}
+		})
+	}
+}
+
 func BenchmarkMiddleware(b *testing.B) {
 	r := fastrouter.New()
 	r.Use("/", passThrough, passThrough, passThrough)

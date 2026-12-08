@@ -23,6 +23,25 @@ type node[H any] struct {
 
 	route  *Route[H]
 	prefix bool // route is a mount, so it also matches every path below this node
+
+	wide *[256][]*node[H] // statics grouped by first byte, set once there are more than wideStatics of them
+}
+
+// wideStatics is how many static children a node scans in order before it groups them by first byte.
+const wideStatics = 8
+
+func (n *node[H]) addStatic(c *node[H]) {
+	n.indices += c.text[:1]
+	n.statics = append(n.statics, c)
+	if n.wide == nil && len(n.statics) > wideStatics {
+		n.wide = new([256][]*node[H])
+		for _, s := range n.statics[:len(n.statics)-1] {
+			n.wide[s.text[0]] = append(n.wide[s.text[0]], s)
+		}
+	}
+	if n.wide != nil {
+		n.wide[c.text[0]] = append(n.wide[c.text[0]], c)
+	}
 }
 
 // child returns the child for s, adding it if needed.
@@ -35,8 +54,7 @@ func (n *node[H]) child(s segment) *node[H] {
 			}
 		}
 		c := n.newChild(s)
-		n.indices += s.text[:1]
-		n.statics = append(n.statics, c)
+		n.addStatic(c)
 		return c
 	case regexpParam:
 		for _, c := range n.regexps {
@@ -89,6 +107,9 @@ func (n *node[H]) descend(rest string, more bool, values []string) *Route[H] {
 // match finds the route for path, which has no leading slash, among n's children.
 // A failed branch falls back to the next candidate, so a static miss deeper down can still match a param.
 func (n *node[H]) match(path string, values []string) *Route[H] {
+	if n.wide != nil && len(n.regexps) == 0 && n.wildcard == nil {
+		return n.matchWide(path, values)
+	}
 next:
 	if path == "" || path[0] == '/' {
 		return nil // an empty segment never matches
@@ -140,6 +161,27 @@ next:
 	if c := n.wildcard; c != nil {
 		values[c.param] = seg
 		return c.descend(rest, more, values)
+	}
+
+	return nil
+}
+
+// matchWide is match for a node with many static children and no param children: it picks the candidates by first byte.
+func (n *node[H]) matchWide(path string, values []string) *Route[H] {
+	if path == "" || path[0] == '/' {
+		return nil // an empty segment never matches
+	}
+
+	for _, c := range n.wide[path[0]] {
+		if !strings.HasPrefix(path, c.text) {
+			continue
+		}
+		rest := path[len(c.text):]
+		if rest != "" && rest[0] != '/' {
+			continue // c.text is only a prefix of this segment
+		}
+
+		return c.descend(strings.TrimPrefix(rest, "/"), rest != "", values)
 	}
 
 	return nil

@@ -89,9 +89,12 @@ func (n *node[H]) descend(rest string, more bool, values []string) *Route[H] {
 // match finds the route for path, which has no leading slash, among n's children.
 // A failed branch falls back to the next candidate, so a static miss deeper down can still match a param.
 func (n *node[H]) match(path string, values []string) *Route[H] {
+next:
 	if path == "" || path[0] == '/' {
 		return nil // an empty segment never matches
 	}
+
+	leaf := len(n.regexps) == 0 && n.wildcard == nil // no param to fall back to when the statics fail
 
 	// A static child is compared against the start of path, so finding where the segment ends is left to params.
 	for i := range len(n.indices) {
@@ -103,13 +106,18 @@ func (n *node[H]) match(path string, values []string) *Route[H] {
 		if rest != "" && rest[0] != '/' {
 			continue // c.text is only a prefix of this segment
 		}
+		if leaf && rest != "" && !c.prefix {
+			// c's result is n's result, so go on at c without a call.
+			n, path = c, rest[1:]
+			goto next
+		}
 		if r := c.descend(strings.TrimPrefix(rest, "/"), rest != "", values); r != nil {
 			return r
 		}
 		break // no other static child can match the same segment
 	}
 
-	if len(n.regexps) == 0 && n.wildcard == nil {
+	if leaf {
 		return nil
 	}
 

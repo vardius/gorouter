@@ -11,6 +11,7 @@ type node[H any] struct {
 	kind kind
 	text string
 	re   *regexp.Regexp
+	fast *class // set when re is one ASCII character class, repeated
 
 	param  int // where a param node writes its value
 	params int // number of params from the root down to this node, itself included
@@ -56,6 +57,9 @@ func (n *node[H]) child(s segment) *node[H] {
 
 func (n *node[H]) newChild(s segment) *node[H] {
 	c := &node[H]{kind: s.kind, text: s.text, re: s.re, params: n.params}
+	if s.re != nil {
+		c.fast = newClass(s.text)
+	}
 	if s.kind != static {
 		c.param = n.params
 		c.params++
@@ -112,7 +116,7 @@ func (n *node[H]) match(path string, values []string) *Route[H] {
 	seg, rest, more := strings.Cut(path, "/")
 
 	for _, c := range n.regexps {
-		if c.re.MatchString(seg) {
+		if c.fast != nil && c.fast.match(seg) || c.fast == nil && c.re.MatchString(seg) {
 			values[c.param] = seg
 			if r := c.descend(rest, more, values); r != nil {
 				return r

@@ -97,9 +97,14 @@ next:
 	leaf := len(n.regexps) == 0 && n.wildcard == nil // no param to fall back to when the statics fail
 
 	// A static child is compared against the start of path, so finding where the segment ends is left to params.
-	for i := range len(n.indices) {
+	first := path[0]
+	indices := n.indices
+	for i := range len(indices) {
+		if indices[i] != first {
+			continue
+		}
 		c := n.statics[i]
-		if n.indices[i] != path[0] || !strings.HasPrefix(path, c.text) {
+		if !strings.HasPrefix(path, c.text) {
 			continue
 		}
 		rest := path[len(c.text):]
